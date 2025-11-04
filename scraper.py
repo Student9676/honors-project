@@ -4,6 +4,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from pathlib import Path
 import time
+import re
 
 # args
 headless = False
@@ -49,51 +50,49 @@ try:
         return driver.find_elements(By.CSS_SELECTOR, "#tableView tr.item")
     
     def clean_filename(filename):
-        return "".join(c for c in filename if c.isalpha() or c.isdigit() or c==' ').rstrip()
+        return "".join(c for c in filename if c.isalpha() or c.isdigit() or c==" " or c==".").rstrip()
 
     try:
         driver.get(url)
         rows = wait_for_table()
-        print(f"Found {len(rows)} items in the table")
+        row = rows[0]
 
-        idx = 0
+        # click the title
+        title_link = row.find_element(By.CSS_SELECTOR, "td.titleClass a")
+        driver.execute_script("arguments[0].scrollIntoView(true);", title_link)
+        title_link.click()
 
-        while idx < len(rows):
-            row = rows[idx]
 
-            # get object id from the invnoClass text
-            obj_id = row.find_element(By.CSS_SELECTOR, "td.invnoClass").text.strip()
-            print(f"Processing {obj_id}")
+        # wait for the object page and get total objects count
+        total_objects = WebDriverWait(driver, timeout).until(
+            EC.presence_of_element_located((By.CSS_SELECTOR, "span.emuseum-detail-resultcount"))
+        ).text.strip().split()[-1]
+        print(f"Total objects to process: {total_objects}")
 
-            # click the title
-            title_link = row.find_element(By.CSS_SELECTOR, "td.titleClass a")
-            driver.execute_script("arguments[0].scrollIntoView(true);", title_link)
-            title_link.click()
+        for idx in range(int(total_objects)):
+            # updating the idx param in the url doesnt work so we have to click next button
+            if idx > 0:
+                next_button = WebDriverWait(driver, timeout).until(
+                    EC.element_to_be_clickable((By.CSS_SELECTOR, "a.emuseum-pager-button.next-page-link"))
+                )
+                driver.execute_script("arguments[0].scrollIntoView(true);", next_button)
+                next_button.click()
+            
 
-            # wait for the object detail page
-            WebDriverWait(driver, timeout).until(
-                EC.presence_of_element_located((By.TAG_NAME, "body"))
-            )
+            # wait for page and get object id
+            obj_id = WebDriverWait(driver, timeout).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, "div.detailField.invnoField span.detailFieldValue"))
+            ).text.strip()
 
-            # save object detail html
-            detail_path = Path(data_dir, f"artifact_{idx}")
-            detail_path.mkdir(exist_ok=True)
-            detail_path = Path(detail_path, clean_filename(obj_id)+".html")
-            detail_path.write_text(driver.page_source, encoding="utf-8")
+            # save object page's html
+            obj_path = Path(data_dir, f"artifact_{idx}")
+            obj_path.mkdir(exist_ok=True)
+            obj_path = Path(obj_path, clean_filename(obj_id)+".html")
+            obj_path.write_text(driver.page_source, encoding="utf-8")
             print(f"Saved html for {obj_id}")
 
+            # image url
             # https://collections.carlos.emory.edu/internal/media/dispatcher/69559/full
-
-            # go back to the search results
-            driver.back()
-
-            # wait for table to load and fetch rows again to avoid stale elements
-            rows = wait_for_table()
-
-            idx += 1
-            if idx >= len(rows):
-                print("Completed all items.")
-                break
 
     except Exception as e:
         print(e)
