@@ -5,6 +5,8 @@ from selenium.webdriver.support import expected_conditions as EC
 from pathlib import Path
 import time
 import re
+import requests
+import base64
 
 # args
 headless = False
@@ -91,8 +93,21 @@ try:
             obj_path.write_text(driver.page_source, encoding="utf-8")
             print(f"Saved html for {obj_id}")
 
-            # image url
+            # save object's image
+            # url format:
             # https://collections.carlos.emory.edu/internal/media/dispatcher/69559/full
+            img_elem = driver.find_element(By.CSS_SELECTOR, "div.emuseum-img-wrap img")
+            img_url = img_elem.get_attribute("src").replace("/preview", "/full") # get high res image
+            print(img_url)
+            # set cookies and headers from selenium since we use requests
+            cookies = {c['name']: c['value'] for c in driver.get_cookies()}
+            headers = {"User-Agent": driver.execute_script("return navigator.userAgent;")}
+            response = requests.get(img_url, headers=headers, cookies=cookies, stream=True)
+            response.raise_for_status()
+            img_data = response.content
+            img_path = Path(data_dir, f"artifact_{idx}", clean_filename(obj_id)+".jpg")
+            img_path.write_bytes(img_data)
+            print(f"Saved image for {obj_id}")
 
     except Exception as e:
         print(e)
