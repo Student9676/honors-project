@@ -7,6 +7,9 @@ import time
 import re
 import requests
 import base64
+from bs4 import BeautifulSoup
+import json
+
 
 # args
 headless = False
@@ -43,27 +46,22 @@ try:
         time.sleep(2)
     except Exception:
         pass
-
-    def wait_for_table():
-        """Wait for table rows to appear and then return them"""
-        WebDriverWait(driver, timeout).until(
-            EC.presence_of_all_elements_located((By.CSS_SELECTOR, "#tableView tr.item"))
-        )
-        return driver.find_elements(By.CSS_SELECTOR, "#tableView tr.item")
     
     def clean_filename(filename):
         return "".join(c for c in filename if c.isalpha() or c.isdigit() or c==" " or c==".").rstrip()
 
     try:
         driver.get(url)
-        rows = wait_for_table()
-        row = rows[0]
 
-        # click the title
-        title_link = row.find_element(By.CSS_SELECTOR, "td.titleClass a")
+        # get first table row
+        first_row =  WebDriverWait(driver, timeout).until(
+            EC.presence_of_all_elements_located((By.CSS_SELECTOR, "#tableView tr.item"))
+        )[0]
+
+        # click the title of first object
+        title_link = first_row.find_element(By.CSS_SELECTOR, "td.titleClass a")
         driver.execute_script("arguments[0].scrollIntoView(true);", title_link)
         title_link.click()
-
 
         # wait for the object page and get total objects count
         total_objects = WebDriverWait(driver, timeout).until(
@@ -72,7 +70,7 @@ try:
         print(f"Total objects to process: {total_objects}")
 
         for idx in range(int(total_objects)):
-            # updating the idx param in the url doesnt work so we have to click next button
+            # updating the idx param in the url doesn't work so we have to click next button
             if idx > 0:
                 next_button = WebDriverWait(driver, timeout).until(
                     EC.element_to_be_clickable((By.CSS_SELECTOR, "a.emuseum-pager-button.next-page-link"))
@@ -87,18 +85,53 @@ try:
             ).text.strip()
 
             # save object page's html
-            obj_path = Path(data_dir, f"artifact_{idx}")
-            obj_path.mkdir(exist_ok=True)
-            obj_path = Path(obj_path, clean_filename(obj_id)+".html")
-            obj_path.write_text(driver.page_source, encoding="utf-8")
+            obj_html_path = Path(data_dir, f"artifact_{idx}")
+            obj_html_path.mkdir(exist_ok=True)
+            obj_html_path = Path(obj_html_path, clean_filename(obj_id)+".html")
+            obj_html_path.write_text(driver.page_source, encoding="utf-8")
             print(f"Saved html for {obj_id}")
+
+            # get object data
+            with open(obj_html_path, "r", encoding="utf-8") as f:
+                soup = BeautifulSoup(f.read(), "html.parser")
+            data = {}
+            details_container = soup.find("div", class_="item-details-inner")
+            for field in details_container.find_all(class_="detailField"):
+                # get label
+                label_tag = field.find(class_="detailFieldLabel")
+                label = label_tag.get_text(strip=True) if label_tag else field.get("class", ["unknown_field"])[0]
+                # get text value
+                value_tags = field.find_all(class_="detailFieldValue")
+                if value_tags:
+                    value_texts = [v.get_text(strip=True) for v in value_tags if v.get_text(strip=True)]
+                    value = value_texts[0] if len(value_texts) == 1 else value_texts
+                elif field.find("h1"):
+                    h1 = field.find("h1") # title
+                    value = h1.get_text(strip=True)
+                elif field.find(class_="toggleContent"):
+                    toggle_content = field.find(class_="toggleContent")
+                    value = toggle_content.get_text(strip=True)
+                else:
+                    value = field.get_text(strip=True)
+                # add data to dict
+                if label in data:
+                    if isinstance(data[label], list):
+                        data[label].append(value)
+                    else:
+                        data[label] = [data[label], value]
+                else:
+                    data[label] = value
+            # save object data as json
+            obj_json_path = Path(data_dir, f"artifact_{idx}", clean_filename(obj_id)+".json")
+            with open(obj_json_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=4)
+            print(f"Extracted data for {obj_id}")
 
             # save object's image
             # url format:
             # https://collections.carlos.emory.edu/internal/media/dispatcher/69559/full
             img_elem = driver.find_element(By.CSS_SELECTOR, "div.emuseum-img-wrap img")
             img_url = img_elem.get_attribute("src").replace("/preview", "/full") # get high res image
-            print(img_url)
             # set cookies and headers from selenium since we use requests
             cookies = {c['name']: c['value'] for c in driver.get_cookies()}
             headers = {"User-Agent": driver.execute_script("return navigator.userAgent;")}
@@ -107,7 +140,7 @@ try:
             img_data = response.content
             img_path = Path(data_dir, f"artifact_{idx}", clean_filename(obj_id)+".jpg")
             img_path.write_bytes(img_data)
-            print(f"Saved image for {obj_id}")
+            print(f"Saved image for {obj_id}\n")
 
     except Exception as e:
         print(e)
