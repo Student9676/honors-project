@@ -172,7 +172,7 @@ try:
             print(f"Saved image for {obj_id}\n")
 
             # wait for a random time to be nice to the server
-            if idx % 10 == 0:
+            if idx % 10 == 0 and idx != 0:
                 wait_secs = random.randint(30, 60)
                 time.sleep(wait_secs)
 
