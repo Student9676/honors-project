@@ -12,7 +12,7 @@ import random
 # args
 headless = False
 chrome_version = 141
-url = "https://collections.carlos.emory.edu/advancedsearch/Objects/endDate%3A1930%3BlabelText%3A*%3BmediaExistence%3Atrue"
+url = "https://collections.carlos.emory.edu/advancedsearch/Objects/endDate%3A1930%3BlabelText%3A*%3BmediaExistence%3Atrue/table"
 timeout = 15
 data_dir = Path("artifact_data")
 data_dir.mkdir(exist_ok=True)
@@ -95,7 +95,7 @@ try:
         total_objects = WebDriverWait(driver, timeout).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "span.emuseum-detail-resultcount"))
         ).text.strip().split()[-1]
-        total_objects = int(total_objects)
+        total_objects = int(total_objects.replace(",", ""))
         print(f"Total objects to process: {total_objects}\n")
 
         for idx in range(resume_idx, total_objects, 1): # resume from last processed idx or 0 if fresh run
@@ -172,8 +172,9 @@ try:
             print(f"Saved image for {obj_id}\n")
 
             # wait for a random time to be nice to the server
-            wait_secs = random.randint(30, 60)
-            time.sleep(wait_secs)
+            if idx % 10 == 0:
+                wait_secs = random.randint(30, 60)
+                time.sleep(wait_secs)
 
         # delete log file after successful scrape
         log_file.unlink(missing_ok=True)
