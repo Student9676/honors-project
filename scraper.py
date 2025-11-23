@@ -32,10 +32,12 @@ options.add_argument("--window-size=1920,1080")
 
 # init undetected chrome
 driver = uc.Chrome(options=options, version_main=chrome_version)
+time.sleep(5)
 
 try:
     driver.set_page_load_timeout(timeout)
     driver.get(url)
+
 
     # wait for page to load
     try:
@@ -45,6 +47,7 @@ try:
         time.sleep(2)
     except Exception:
         pass
+    time.sleep(5)
     
     def get_rows():
         return WebDriverWait(driver, timeout).until(
@@ -70,12 +73,21 @@ try:
             resume_idx = 0
             while curr_obj_id != last_obj_id:
                 rows = get_rows()
-                row = rows[resume_idx]
+                try:
+                    row = rows[resume_idx]
+                except IndexError:
+                    driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+                    print("sleeping for 10")
+                    time.sleep(10)
+                    rows = get_rows()
+                    row = rows[resume_idx]
+
                 driver.execute_script("arguments[0].scrollIntoView(true);", row)
 
                 curr_obj_id = WebDriverWait(row, timeout).until(
                     EC.presence_of_element_located((By.CSS_SELECTOR, "td.invnoClass"))
                 ).text.strip()
+                print(f"Checking row idx: {resume_idx}, ID: {curr_obj_id}")
 
                 resume_idx += 1
 
@@ -84,6 +96,14 @@ try:
 
         # get rows again (if resuming) to avoid stale element reference
         rows = get_rows()
+        import sys
+        sys.exit()
+
+        while resume_idx >= len(rows):
+            driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+            time.sleep(2)
+            rows = get_rows()
+
         row = rows[resume_idx]
 
         # click the title of first object or the object to resume from
