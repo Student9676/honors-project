@@ -7,12 +7,13 @@ import time
 import requests
 from bs4 import BeautifulSoup
 import json
+from tqdm import tqdm
 
 # args
 headless = False
 chrome_version = 141
 url = "https://collections.carlos.emory.edu/advancedsearch/Objects/endDate%3A1930%3BlabelText%3A*%3BmediaExistence%3Atrue/table?sort=invno-asc"
-timeout = 15
+timeout = 60
 data_dir = Path("artifact_data")
 data_dir.mkdir(exist_ok=True)
 log_file = Path("last_obj.log")
@@ -65,7 +66,7 @@ try:
                 lines = f.readlines()
                 last_idx = int(lines[0].split(": ")[1].strip())
                 last_obj_id = lines[1].split(": ")[1].strip()
-            print(f"Resuming from last processed object index: {last_idx}, ID: {last_obj_id}")
+            tqdm.write(f"Resuming from last processed object index: {last_idx}, ID: {last_obj_id}")
 
             # click on first item
             rows = get_rows()
@@ -97,7 +98,7 @@ try:
             resume_idx = last_idx
 
         else:
-            print("Starting fresh scrape")
+            tqdm.write("Starting fresh scrape")
     
             rows = get_rows()
             row = rows[0]
@@ -112,11 +113,11 @@ try:
             EC.presence_of_element_located((By.CSS_SELECTOR, "span.emuseum-detail-resultcount"))
         ).text.strip().split()[-1]
         total_objects = int(total_objects.replace(",", ""))
-        print(f"Total objects to process: {total_objects}\n")
+        tqdm.write(f"Total objects to process: {total_objects}\n")
 
         prev_obj_id = None
-        for idx in range(resume_idx, total_objects, 1): # resume from last processed idx or 0 if fresh run
-            print(f"Processing object {idx}")
+        for idx in tqdm(range(resume_idx, total_objects, 1)): # resume from last processed idx or 0 if fresh run
+            tqdm.write(f"Processing object idx {idx}")
 
             # click next button if not the first object and not resuming
             if idx != 0 and idx != resume_idx:
@@ -141,7 +142,7 @@ try:
             obj_html_path.mkdir(exist_ok=True)
             obj_html_path = Path(obj_html_path, clean_filename(obj_id)+".html")
             obj_html_path.write_text(driver.page_source, encoding="utf-8")
-            print(f"Saved html for {obj_id}")
+            tqdm.write(f"Saved html for {obj_id}")
 
             # get object data
             with open(obj_html_path, "r", encoding="utf-8") as f:
@@ -178,7 +179,7 @@ try:
             obj_json_path = Path(data_dir, f"artifact_{idx}", clean_filename(obj_id)+".json")
             with open(obj_json_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=4)
-            print(f"Extracted data for {obj_id}")
+            tqdm.write(f"Extracted data for {obj_id}")
 
             # save object's image
             # url format:
@@ -193,7 +194,7 @@ try:
             img_data = response.content
             img_path = Path(data_dir, f"artifact_{idx}", clean_filename(obj_id)+".jpg")
             img_path.write_bytes(img_data)
-            print(f"Saved image for {obj_id}\n")
+            tqdm.write(f"Saved image for {obj_id}\n")
 
             # # wait for a random time to be nice to the server
             # if idx % 10 == 0 and idx != 0:
@@ -204,7 +205,7 @@ try:
         log_file.unlink(missing_ok=True)
 
     except Exception as e:
-        print(f"ERROR: {e}")
+        tqdm.write(f"ERROR: {e}")
         # save logs to enable resuming
         with open(log_file, "w") as log_file:
             log_file.write(f"Last processed object index: {idx}\n")
