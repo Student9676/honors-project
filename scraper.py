@@ -7,12 +7,11 @@ import time
 import requests
 from bs4 import BeautifulSoup
 import json
-import random
 
 # args
 headless = False
 chrome_version = 141
-url = "https://collections.carlos.emory.edu/advancedsearch/Objects/endDate%3A1930%3BlabelText%3A*%3BmediaExistence%3Atrue/table"
+url = "https://collections.carlos.emory.edu/advancedsearch/Objects/endDate%3A1930%3BlabelText%3A*%3BmediaExistence%3Atrue/table?sort=invno-asc"
 timeout = 15
 data_dir = Path("artifact_data")
 data_dir.mkdir(exist_ok=True)
@@ -38,7 +37,6 @@ try:
     driver.set_page_load_timeout(timeout)
     driver.get(url)
 
-
     # wait for page to load
     try:
         WebDriverWait(driver, timeout).until(
@@ -48,7 +46,7 @@ try:
     except Exception:
         pass
     time.sleep(5)
-    
+
     def get_rows():
         return WebDriverWait(driver, timeout).until(
             EC.presence_of_all_elements_located((By.CSS_SELECTOR, "#tableView tr.item"))
@@ -58,80 +56,92 @@ try:
         return "".join(c for c in filename if c.isalpha() or c.isdigit() or c==" " or c==".").rstrip()
 
     try:
-        driver.get(url)
         resume_idx = 0
 
         # if we are resuming, find the row of the last processed object
         if log_file.exists():
+            # read logs
             with open(log_file, "r") as f:
                 lines = f.readlines()
                 last_idx = int(lines[0].split(": ")[1].strip())
                 last_obj_id = lines[1].split(": ")[1].strip()
             print(f"Resuming from last processed object index: {last_idx}, ID: {last_obj_id}")
 
-            curr_obj_id = ""
-            resume_idx = 0
-            while curr_obj_id != last_obj_id:
-                rows = get_rows()
-                try:
-                    row = rows[resume_idx]
-                except IndexError:
-                    driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-                    print("sleeping for 10")
-                    time.sleep(10)
-                    rows = get_rows()
-                    row = rows[resume_idx]
-
-                driver.execute_script("arguments[0].scrollIntoView(true);", row)
-
-                curr_obj_id = WebDriverWait(row, timeout).until(
-                    EC.presence_of_element_located((By.CSS_SELECTOR, "td.invnoClass"))
-                ).text.strip()
-                print(f"Checking row idx: {resume_idx}, ID: {curr_obj_id}")
-
-                resume_idx += 1
-
-            resume_idx -= 1
-            print(f"Resuming from idx: {resume_idx}, ID: {curr_obj_id}")
-
-        # get rows again (if resuming) to avoid stale element reference
-        rows = get_rows()
-        import sys
-        sys.exit()
-
-        while resume_idx >= len(rows):
-            driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-            time.sleep(2)
+            # click on first item
             rows = get_rows()
+            row = rows[0]
+            title_link = row.find_element(By.CSS_SELECTOR, "td.titleClass a")
+            driver.execute_script("arguments[0].scrollIntoView(true);", title_link)
+            title_link.click()
 
-        row = rows[resume_idx]
+            # go through objects until we find the last processed one
+            curr_obj_num = 1
+            while curr_obj_num < last_idx + 1:
+                # save urls on this run through
+                curr_obj_id = WebDriverWait(driver, timeout).until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, "div.detailField.invnoField span.detailFieldValue"))
+                ).text.strip()
+                obj_json_path = Path(data_dir, f"artifact_{curr_obj_num-1}", clean_filename(curr_obj_id)+".json")
+                with open(obj_json_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    data["url"] = driver.current_url.split("?")[0]
+                with open(obj_json_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=4)
 
-        # click the title of first object or the object to resume from
-        title_link = row.find_element(By.CSS_SELECTOR, "td.titleClass a")
-        driver.execute_script("arguments[0].scrollIntoView(true);", title_link)
-        title_link.click()
+                # go to next object
+                next_button = WebDriverWait(driver, timeout).until(
+                    EC.element_to_be_clickable((By.CSS_SELECTOR, "a.emuseum-pager-button.next-page-link"))
+                )
+                driver.execute_script("arguments[0].scrollIntoView(true);", next_button)
+                next_button.click()
 
-        # wait for the object page and get total objects count
+                # update current object number / idx
+                curr_obj_num = WebDriverWait(driver, timeout).until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, "span.emuseum-detail-resultcount"))
+                ).text.strip().split()[0]
+                curr_obj_num = int(curr_obj_num.replace(",", ""))
+            
+            resume_idx = curr_obj_num - 1
+
+        else:
+            print("Starting fresh scrape")
+    
+            rows = get_rows()
+            row = rows[0]
+
+            # click the title of first object or the object to resume from
+            title_link = row.find_element(By.CSS_SELECTOR, "td.titleClass a")
+            driver.execute_script("arguments[0].scrollIntoView(true);", title_link)
+            title_link.click()
+
+        # get total objects count
         total_objects = WebDriverWait(driver, timeout).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, "span.emuseum-detail-resultcount"))
         ).text.strip().split()[-1]
         total_objects = int(total_objects.replace(",", ""))
         print(f"Total objects to process: {total_objects}\n")
 
+        prev_obj_id = None
         for idx in range(resume_idx, total_objects, 1): # resume from last processed idx or 0 if fresh run
-            # updating the idx param in the url doesn't work so we have to click next button
-            if idx != resume_idx:
+            print(f"Processing object {idx}")
+
+            # click next button if not the first object and not resuming
+            if idx != 0 and idx != resume_idx:
                 next_button = WebDriverWait(driver, timeout).until(
                     EC.element_to_be_clickable((By.CSS_SELECTOR, "a.emuseum-pager-button.next-page-link"))
                 )
                 driver.execute_script("arguments[0].scrollIntoView(true);", next_button)
                 next_button.click()
-            print(f"Processing object {idx}")
+            time.sleep(1)
 
             # wait for page and get object id
             obj_id = WebDriverWait(driver, timeout).until(
                 EC.presence_of_element_located((By.CSS_SELECTOR, "div.detailField.invnoField span.detailFieldValue"))
             ).text.strip()
+
+            if obj_id == prev_obj_id:
+                raise Exception(f"Stuck on the same object ID: {obj_id}. Exiting to avoid infinite loop.")
+            prev_obj_id = obj_id
 
             # save object page's html
             obj_html_path = Path(data_dir, f"artifact_{idx}")
@@ -170,6 +180,7 @@ try:
                         data[label] = [data[label], value]
                 else:
                     data[label] = value
+                data["url"] = driver.current_url.split("?")[0]
             # save object data as json
             obj_json_path = Path(data_dir, f"artifact_{idx}", clean_filename(obj_id)+".json")
             with open(obj_json_path, "w", encoding="utf-8") as f:
@@ -191,10 +202,10 @@ try:
             img_path.write_bytes(img_data)
             print(f"Saved image for {obj_id}\n")
 
-            # wait for a random time to be nice to the server
-            if idx % 10 == 0 and idx != 0:
-                wait_secs = random.randint(30, 60)
-                time.sleep(wait_secs)
+            # # wait for a random time to be nice to the server
+            # if idx % 10 == 0 and idx != 0:
+            #     wait_secs = random.randint(30, 60)
+            #     time.sleep(wait_secs)
 
         # delete log file after successful scrape
         log_file.unlink(missing_ok=True)
