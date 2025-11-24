@@ -70,38 +70,31 @@ try:
             # click on first item
             rows = get_rows()
             row = rows[0]
-            title_link = row.find_element(By.CSS_SELECTOR, "td.titleClass a")
-            driver.execute_script("arguments[0].scrollIntoView(true);", title_link)
-            title_link.click()
+            first_link = row.find_element(By.CSS_SELECTOR, "td.titleClass a")
+            driver.execute_script("arguments[0].scrollIntoView(true);", first_link)
+            first_link.click()
 
-            # go through objects until we find the last processed one
-            curr_obj_num = 1
-            while curr_obj_num < last_idx + 1:
-                # save urls on this run through
-                curr_obj_id = WebDriverWait(driver, timeout).until(
-                    EC.presence_of_element_located((By.CSS_SELECTOR, "div.detailField.invnoField span.detailFieldValue"))
-                ).text.strip()
-                obj_json_path = Path(data_dir, f"artifact_{curr_obj_num-1}", clean_filename(curr_obj_id)+".json")
-                with open(obj_json_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    data["url"] = driver.current_url.split("?")[0]
-                with open(obj_json_path, "w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=4)
+            # go to curr obj url
+            first_obj_url = driver.current_url
+            resume_obj_url = first_obj_url.rsplit("idx=", 1)[0] + f"idx={last_idx}"
+            driver.get(resume_obj_url)
+            time.sleep(3)
 
-                # go to next object
-                next_button = WebDriverWait(driver, timeout).until(
-                    EC.element_to_be_clickable((By.CSS_SELECTOR, "a.emuseum-pager-button.next-page-link"))
-                )
-                driver.execute_script("arguments[0].scrollIntoView(true);", next_button)
-                next_button.click()
-
-                # update current object number / idx
-                curr_obj_num = WebDriverWait(driver, timeout).until(
-                    EC.presence_of_element_located((By.CSS_SELECTOR, "span.emuseum-detail-resultcount"))
-                ).text.strip().split()[0]
-                curr_obj_num = int(curr_obj_num.replace(",", ""))
+            # click prev and next button to fully load the object page
+            prev_button = WebDriverWait(driver, timeout).until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, "a.emuseum-pager-button.prev-page-link"))
+            )
+            driver.execute_script("arguments[0].scrollIntoView(true);", prev_button)
+            prev_button.click()
+            time.sleep(2)
+            next_button = WebDriverWait(driver, timeout).until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, "a.emuseum-pager-button.next-page-link"))
+            )
+            driver.execute_script("arguments[0].scrollIntoView(true);", next_button)
+            next_button.click()
+            time.sleep(2)
             
-            resume_idx = curr_obj_num - 1
+            resume_idx = last_idx
 
         else:
             print("Starting fresh scrape")
